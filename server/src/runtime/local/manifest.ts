@@ -268,6 +268,11 @@ export function parseModel(e: unknown): { model: LocalModelSpec } | { problem: s
   if (draft && "problem" in draft) return draft;
   if (draft && [o.file, ...(parts?.parts ?? []).map((p) => p.file)].includes(draft.draft.file))
     return { problem: "draft.file: the model's own file" };
+  if (
+    o.chatTemplate !== undefined &&
+    (o.engine === "ds4" || lamq || typeof o.chatTemplate !== "string" || !o.chatTemplate || o.chatTemplate.length > 65_536)
+  )
+    return { problem: "chatTemplate: a llama-server model's template, up to 64 KiB of text" };
   if (o.byMemory !== undefined && (o.engine === "ds4" || lamq)) return { problem: "byMemory: llama-server models only" };
   const byMemory = o.byMemory === undefined ? undefined : parseByMemory(o.byMemory, o.minMemoryGB as number);
   if (byMemory && "problem" in byMemory) return byMemory;
@@ -294,6 +299,7 @@ export function parseModel(e: unknown): { model: LocalModelSpec } | { problem: s
       ...(o.engine === "ds4" || lamq ? { engine: o.engine as "ds4" | "lamq" } : {}),
       ...(o.gpuBytes !== undefined ? { gpuBytes: o.gpuBytes as number } : {}),
       ...(draft ? { draft: draft.draft } : {}),
+      ...(o.chatTemplate ? { chatTemplate: o.chatTemplate as string } : {}),
       ...(byMemory ? { byMemory: byMemory.byMemory } : {}),
       ...(vision ? { vision: vision.vision } : {}),
     },
