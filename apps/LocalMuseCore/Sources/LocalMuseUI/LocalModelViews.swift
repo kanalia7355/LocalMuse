@@ -30,12 +30,14 @@ extension LocalModelInfo {
         models.filter { ($0.fitsShortest ?? $0.fits) || $0.downloaded || $0.id == current }
     }
 
-    /// Why a listed model can't be picked: it needs the shorter context, or it's too big for this Mac at any.
+    /// Why a listed model can't be picked: it needs a shorter context (fitsShortest says only that it fits the
+    /// shortest: a shorter one than now may already do), or it's too big for this Mac at any.
     func whyNot(_ m: Model) -> String {
-        guard m.fitsShortest == true, let shortest = contextChoices(onThisMac: true).min(by: { $0.tokens < $1.tokens })
-        else { return "Too big for this Mac's memory" }
-        return "Needs the \(shortest.label) context"
+        m.fitsShortest == true ? "Needs a shorter context" : "Too big for this Mac's memory"
     }
+
+    /// The caution for a Mac with little memory for a model, shown only where it can run one.
+    var cautionNote: String? { available ? memoryNote : nil }
 
     /// "12.1 GB": one decimal, like the download line (the file formatter says "12.11 GB").
     static func size(_ bytes: Int64) -> String { String(format: "%.1f GB", Double(bytes) / 1e9) }
@@ -118,6 +120,23 @@ struct LocalModelProgress: View {
                 }
             }
         }
+    }
+}
+
+/// A caution under Run on this Mac (a Mac with little memory for a model): small, orange, like the list's "Bigger
+/// than advised" line, and wrapping in a narrow card.
+struct LocalModelCaution: View {
+    let text: String
+
+    var body: some View {
+        // The sign beside the first line, however many lines the text wraps to in a narrow card.
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true)
+            Text(text).fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.caption).foregroundStyle(.orange)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("localModel.memoryNote")
     }
 }
 

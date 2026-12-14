@@ -94,7 +94,7 @@ describe("reading a manifest", () => {
           { minMemoryGB: 32, model: "a", context: 65_536 },
           { minMemoryGB: 64, chip: "max", model: "b", context: 131_072 },
           { minMemoryGB: 64, chip: "turbo", model: "a", context: 65_536 },
-          { minMemoryGB: 64, model: "a", context: 32_768 },
+          { minMemoryGB: 64, model: "a", context: 16_384 },
           { minMemoryGB: 32, model: "a", context: 131_072 },
           { minMemoryGB: 96, model: "z", context: 65_536 },
         ],
@@ -108,7 +108,7 @@ describe("reading a manifest", () => {
     ]);
     expect(problems).toEqual([
       "recommended[2]: chip is base, pro, max or ultra",
-      "recommended[3]: context is 65536 or 131072",
+      "recommended[3]: context is 32768, 65536 or 131072",
       "recommended[4]: 32 GB listed twice",
       "recommended[5]: z isn't a listed model",
     ]);
@@ -320,6 +320,26 @@ describe("reading a manifest", () => {
     expect(fits(a, { appleSilicon: true, memoryGB: 32, gpuLimitBytes: room - 1 }, 1)).toBe(false);
     // At f16 its KV is whole: the same room no longer fits.
     expect(fits({ ...a, settings: {} }, { appleSilicon: true, memoryGB: 32, gpuLimitBytes: room }, 1)).toBe(false);
+  });
+
+  test("the model's own KV cache type (settings.cacheType): f16, q8_0 or q4_0, llama-server models only", () => {
+    const { list, problems } = parseManifest(
+      {
+        schema: 1,
+        models: [
+          model("a", { settings: { cacheType: "q4_0" } }),
+          model("b", { settings: { cacheType: "q5_1" as never } }),
+          model("c", { engine: "ds4", settings: { cacheType: "q8_0" } }),
+        ],
+        tiers: [],
+      },
+      "1.2.0",
+    );
+    expect(list!.models.map((m) => [m.id, m.settings])).toEqual([["a", { cacheType: "q4_0" }]]);
+    expect(problems).toEqual([
+      'models[1] (b): settings.cacheType: "f16", "q8_0" or "q4_0"',
+      "models[2] (c): settings.cacheType: llama-server models only",
+    ]);
   });
 
   test("a ds4 model's vision encoder: one plain file, ds4 models only, not its own file; it counts on disk", () => {
@@ -954,22 +974,26 @@ describe("a published list can't be replayed, swapped or used to download unaske
     lm.stop();
   });
 
-  test("only a Mac that can run a model, or has it chosen, reads the list", async () => {
+  test("only a Mac that could run a model (Apple silicon, 8 GB), or has it chosen, reads the list", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "lm-who-"));
     publish(list("a", model("a")), { channel: "dev", serial: 1 });
-    for (const o of [{ appleSilicon: false }, { memoryGB: 16 }]) {
+    for (const o of [{ appleSilicon: false }, { memoryGB: 4 }]) {
       const lm = mac(dataDir, { active: false }, o);
       await lm.refreshList();
       lm.stop();
     }
     expect(reads).toBe(0);
-    const chosen = mac(dataDir, { active: true }, { memoryGB: 16 });
+    const chosen = mac(dataDir, { active: true }, { memoryGB: 4 });
     await chosen.refreshList();
     chosen.stop();
     const can = mac(mkdtempSync(join(tmpdir(), "lm-who-")), { active: false });
     await can.refreshList();
     can.stop();
-    expect(reads).toBe(2);
+    // Under the list's smallest tier (32 GB here) but at the hardware floor: it reads, as a newer list may fit it.
+    const small = mac(mkdtempSync(join(tmpdir(), "lm-who-")), { active: false }, { memoryGB: 16 });
+    await small.refreshList();
+    small.stop();
+    expect(reads).toBe(3);
   });
 
   test("catalog.json is read with the manifest's rules: null or a bad kept entry is dropped", () => {

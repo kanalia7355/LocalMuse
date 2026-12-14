@@ -489,3 +489,46 @@ describe("Recommended", () => {
     expect(downloads).toEqual(["b.gguf"]);
   });
 });
+
+describe("an 8 GB Mac", () => {
+  test("keeps reading the list after one that needs 16 GB: a newer list's 8 GB tier is offered (review #179)", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "lm-8gb-list-"));
+    const s: Mac = { active: false, contexts: [] };
+    const small = (more: object = {}) => model("small", { minMemoryGB: 8, ...more });
+    // The list as it is now: 16 GB at least.
+    publish({ ...list("a", [model("a", { minMemoryGB: 16 })]), tiers: [{ minMemoryGB: 16, model: "a" }], recommended: [] });
+    const lm = mac(dataDir, s, { memoryGB: 8, noList: true });
+    await lm.refreshList();
+    expect(lm.unavailable()).toContain("at least 16 GB");
+    lm.stop();
+    // The 16 GB list stays cached across the restart: nothing is deleted by hand.
+    const cached = readFileSync(join(dataDir, "models", "catalog.json"), "utf8");
+    expect(JSON.parse(cached).manifest).toContain('"minMemoryGB":16');
+    // The next launches, with that list cached: the list is still read, and once it has an 8 GB tier it's offered.
+    const fetched = () => downloads.length;
+    publish({
+      ...list("small", [small()], 32_768),
+      tiers: [{ minMemoryGB: 8, model: "small" }],
+      recommended: [{ minMemoryGB: 8, model: "small", context: 32_768 }],
+    });
+    const again = mac(dataDir, s, { memoryGB: 8, noList: true });
+    // Restarted on that cache (it's read first: still 16 GB until the newer list arrives).
+    expect(readFileSync(join(dataDir, "models", "catalog.json"), "utf8")).toBe(cached);
+    expect(again.unavailable()).toContain("at least 16 GB");
+    await again.refreshList();
+    expect(again.unavailable()).toBeUndefined();
+    expect(again.info().recommended).toBe("small");
+    expect(fetched()).toBe(0); // nothing downloaded until it's chosen
+    again.stop();
+  });
+
+  test("an Intel Mac or one under 8 GB never reads the list", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "lm-4gb-list-"));
+    const s: Mac = { active: false, contexts: [] };
+    publish({ ...list("a", [model("a", { minMemoryGB: 8 })]), tiers: [{ minMemoryGB: 8, model: "a" }], recommended: [] });
+    const lm = mac(dataDir, s, { memoryGB: 4, noList: true });
+    await lm.refreshList();
+    expect(lm.info().models).toEqual([]);
+    lm.stop();
+  });
+});
